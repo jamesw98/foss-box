@@ -63,5 +63,9 @@ class PimoroniI75(IFossBoxDisplay):
         return self._button(self.bell_right_pin)
 
     def _button(self, pin_num):
+        # Configure the pin once; re-creating it on every read is slow and
+        # re-applies the pull-up each time.
         from machine import Pin
-        return lambda: not Pin(pin_num, Pin.IN, Pin.PULL_UP).value()
+        pin = Pin(pin_num, Pin.IN, Pin.PULL_UP)
+        value = pin.value
+        return lambda: not value()

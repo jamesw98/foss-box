@@ -2,6 +2,7 @@ import Utils
 import time
 import Config
 import random
+from TouchTracker import TouchTracker
 
 try:
     import uos as uos
@@ -18,6 +19,16 @@ class FossBox:
         self.weapon_right = weapon_right
         self.bell_left = bell_left
         self.bell_right = bell_right
+
+        # Scoring touches go through these (see TouchTracker); each watches the
+        # opponent's bell guard.
+        self.left_touch = TouchTracker(weapon_left, bell_right)
+        self.right_touch = TouchTracker(weapon_right, bell_left)
+
+        # What update_score_and_clock() last pushed to the panel, so the main loop
+        # can skip pushing identical frames. None means "something else drew since".
+        self.frame_key = None
+        self.passivity_bar_w = None
 
         self.width = self.disp.width
         self.height = self.disp.height
@@ -46,17 +57,37 @@ class FossBox:
         self.mode = Utils.json_mode_check()
 
     """
-    Checks for valid touches and bell guard touches. 
+    Instantaneous weapon/bell read. Used for UI presses (ready, deny, presets),
+    NOT for scoring -- scoring uses check_touch().
     """
     def check(self):
         return self.weapon_left() and not self.bell_right(), self.weapon_right() and not self.bell_left(), self.bell_left(), self.bell_right()
+
+    """
+    Samples both weapons through their TouchTrackers and returns
+    (left_valid, right_valid, left_bell, right_bell) for scoring.
+    """
+    def check_touch(self):
+        now = Utils.ticks_ms()
+        right_bell = self.left_touch.sample(now)
+        left_bell = self.right_touch.sample(now)
+        return self.left_touch.valid(now), self.right_touch.valid(now), left_bell, right_bell
+
+    """
+    Pushes the frame buffer to the panel. Anything other than the main loop's
+    score/clock redraw goes through here so the next main loop pass knows the
+    screen changed under it and redraws.
+    """
+    def show(self):
+        self.frame_key = None
+        self.disp.update()
 
     """
     Clears the touche indicator lights. 
     """
     def clear_lights(self):
         self.disp.fill_rect(0, 0, self.width, self.forth, Config.BLACK)
-        self.disp.update()
+        self.show()
 
     """
     Clears the clock.
@@ -65,14 +96,14 @@ class FossBox:
         text_width = self.disp.measure_text(self.clock, 1)
         starting_x = (self.width - text_width) // 2
         self.disp.fill_rect(starting_x, self.forth + Config.TOP_PADDING, text_width, self.eighth, Config.BLACK)
-        self.disp.update()
+        self.show()
 
     """
     Clears the period indicator below the clock.
     """
     def clear_period(self):
         self.disp.fill_rect(0, self.height - 3, Config.MAX_PERIODS * 4, 2, Config.BLACK)
-        self.disp.update()
+        self.show()
 
     """
     Clears the left or right score.
@@ -83,21 +114,21 @@ class FossBox:
         text_width = self.disp.measure_text(str(score), 1)
         starting_x = Config.SIDE_PADDING if side == 'left' else self.width - text_width - Config.SIDE_PADDING
         self.disp.fill_rect(starting_x, self.forth + Config.TOP_PADDING, text_width, self.eighth, Config.BLACK)
-        self.disp.update()
+        self.show()
 
     """
     Draws the Bluetooth connected indicator.
     """
     def draw_bt_indicator(self):
         self.disp.fill_rect(self.width - 2, self.height - 2, 2, 2, Config.BT_CONNECTED_COLOR)
-        self.disp.update()
+        self.show()
 
     """
     Clears the Bluetooth connected indicator.
     """
     def clear_bt_indicator(self):
         self.disp.fill_rect(self.width - 2, self.height - 2, 2, 2, Config.BLACK)
-        self.disp.update()
+        self.show()
 
     """
     Draws the Bluetooth ID in the bottom right corner. Shown until a device connects.
@@ -110,7 +141,7 @@ class FossBox:
         x = self.width - text_width + 1
         y = self.height - 6
         self.disp.draw_text(Config.BLUETOOTH_ID, x, y, Config.BT_CONNECTED_COLOR, font='bitmap6')
-        self.disp.update()
+        self.show()
 
     """
     Clears the Bluetooth ID from the bottom right corner.
@@ -120,7 +151,7 @@ class FossBox:
         x = self.width - text_width + 1
         y = self.height - 6
         self.disp.fill_rect(x, y, text_width, 6, Config.BLACK)
-        self.disp.update()
+        self.show()
 
     """
     Handles all the Bluetooth communication from the PWA.
@@ -191,7 +222,7 @@ class FossBox:
     """
     Does what it says, updates the scores and the clock
     """
-    def update_score_and_clock(self):
+    def update_score_and_clock(self, only_if_changed=False):
         # Show the clock if it's enabled.
         if Config.CLOCK_ENABLED:
             clock_x = (self.width - self.disp.measure_text(self.clock, 1)) // 2
@@ -211,7 +242,14 @@ class FossBox:
             color = Config.LIT_PIP_COLOR if i < self.current_period else Config.UNLIT_PIP_COLOR
             self.disp.fill_rect(i * 4, self.height - 3, 2, 2, color)
 
+        # Pushing a frame takes a few ms, during which nothing reads the pins. The
+        # main loop passes only_if_changed so it only pays that when the screen
+        # actually changed (about once a second), keeping input sampling fast.
+        key = (self.clock, self.left_score, self.right_score, self.current_period, self.passivity_bar_w)
+        if only_if_changed and key == self.frame_key:
+            return
         self.disp.update()
+        self.frame_key = key
 
     """
     Beeps: "En guarde. Ready? Fence!" 
@@ -246,6 +284,10 @@ class FossBox:
         self.disp.fill_rect(0, 0, self.width, self.height, Config.BLACK)
         self.disp.draw_text(splash, 0, 0, Config.GROUND_COLOR, font="bitmap6")
 
+        if Config.BLUETOOTH_ENABLED:
+            id_width = self.disp.measure_text(Config.BLUETOOTH_ID, 1, font='bitmap6')
+            self.disp.draw_text(Config.BLUETOOTH_ID, self.width - id_width + 1, 0, Config.BT_CONNECTED_COLOR, font='bitmap6')
+
     """
     Draws a dot per self-ref preset on the splash screen, lighting the one
     matching preset_index (none lit if it's None). Some presets share values
@@ -273,7 +315,7 @@ class FossBox:
         self.draw_splash_text(max_score, max_periods)
         if self.mode == Utils.SelfRef:
             self.draw_splash_preset_pips(preset_index)
-        self.disp.update()
+        self.show()
 
         start = Utils.ticks_ms()
         duration_ms = Config.SPLASH_DURATION * 1000
@@ -292,7 +334,7 @@ class FossBox:
             bar_width = self.width * (duration_ms - elapsed) // duration_ms
             self.disp.fill_rect(0, bar_y, self.width, bar_h, Config.BLACK)
             self.disp.fill_rect(0, bar_y, bar_width, bar_h, Config.GROUND_COLOR)
-            self.disp.update()
+            self.show()
 
             if self.mode == Utils.SelfRef:
                 left_valid, right_valid, _, _ = self.check()
@@ -302,7 +344,7 @@ class FossBox:
                     max_score, max_periods = Config.SELF_REF_PRESETS[preset_index]
                     self.draw_splash_text(max_score, max_periods)
                     self.draw_splash_preset_pips(preset_index)
-                    self.disp.update()
+                    self.show()
                     last_cycle = now
                     # Reset the countdown so selecting a preset doesn't eat into the splash duration.
                     start = now
@@ -313,7 +355,7 @@ class FossBox:
             Config.MAX_PERIODS = max_periods
 
         self.disp.fill_rect(0, 0, self.width, self.height, Config.BLACK)
-        self.disp.update()
+        self.show()
 
     """
     Resumes the main clock, and resets the passivity countdown along with it
@@ -332,21 +374,27 @@ class FossBox:
             self.disp.fill_rect(self.half, 0, self.half, self.forth, Config.RIGHT_COLOR)
 
     """
+    Draws the orange ground indicator strip on the edge of each side whose bell
+    guard is being touched, and blacks out the strip on sides that aren't.
+    Doesn't call update(), so callers can batch it with other drawing.
+    """
+    def draw_bell_indicator(self, left_bell, right_bell):
+        self.disp.fill_rect(0, 0, 3, self.forth, Config.GROUND_COLOR if left_bell else Config.BLACK)
+        self.disp.fill_rect(self.width - 3, 0, 3, self.forth, Config.GROUND_COLOR if right_bell else Config.BLACK)
+
+    """
     Main logic of the box. 
     """
     def main_loop(self, self_reffed=False):
         # Check to see if a button was pressed.
-        left_valid, right_valid, left_bell, right_bell = self.check()
+        left_valid, right_valid, left_bell, right_bell = self.check_touch()
         double = left_valid and right_valid
         any_valid = left_valid or right_valid
 
         # Display orange ground indicator when bell is pressed (one frame, then clear).
         if left_bell or right_bell:
-            if left_bell:
-                self.disp.fill_rect(0, 0, 3, self.forth, Config.GROUND_COLOR)
-            if right_bell:
-                self.disp.fill_rect(self.width - 3, 0, 3, self.forth, Config.GROUND_COLOR)
-            self.disp.update()
+            self.draw_bell_indicator(left_bell, right_bell)
+            self.show()
             self.clear_lights()
 
         # If we have a touch, but not a double, start waiting for the other weapon to determine a double.
@@ -354,7 +402,7 @@ class FossBox:
             waiting_for = 'left' if right_valid else 'right'
             start = Utils.ticks_ms()
             while True:
-                left, right, _, _ = self.check()
+                left, right, _, _ = self.check_touch()
                 if (waiting_for == 'left' and left) or (waiting_for == 'right' and right):
                     left_valid = True
                     right_valid = True
@@ -396,7 +444,7 @@ class FossBox:
                 self.bt.notify([Bluetooth.EVT_STATE_SYNC, self.left_score, self.right_score, hi, lo])
 
             # Update the display and score.
-            self.disp.update()
+            self.show()
             self.disp.beeper_on()
             time.sleep(Config.ILLUM_TIME)
             self.disp.beeper_off()
@@ -423,7 +471,7 @@ class FossBox:
         if self_reffed and Config.PASSIVITY_TIMER_ENABLED and self.clock_running:
             self.update_passivity_bar()
 
-        self.update_score_and_clock()
+        self.update_score_and_clock(only_if_changed=True)
         return any_valid
 
     """
@@ -438,6 +486,7 @@ class FossBox:
         duration_ms = Config.PASSIVITY_TIMER_SECONDS * 1000
         elapsed = min(Utils.ticks_diff(Utils.ticks_ms(), self.passivity_start), duration_ms)
         bar_width = self.width * (duration_ms - elapsed) // duration_ms
+        self.passivity_bar_w = bar_width
         self.disp.fill_rect(0, bar_y, self.width, bar_h, Config.BLACK)
         self.disp.fill_rect(0, bar_y, bar_width, bar_h, Config.GROUND_COLOR)
 
@@ -448,7 +497,7 @@ class FossBox:
         bar_h = Config.SELF_DENY_COUNTDOWN_HEIGHT
         bar_y = self.height - bar_h
         self.disp.fill_rect(0, bar_y, self.width, bar_h, Config.BLACK)
-        self.disp.update()
+        self.show()
 
     """
     Displays the passivity card warning for SELF_DENY_DELAY ms. Mirrors the
@@ -476,11 +525,11 @@ class FossBox:
             bar_width = self.width * (deny_ms - elapsed) // deny_ms
             self.disp.fill_rect(0, bar_y, self.width, bar_h, Config.BLACK)
             self.disp.fill_rect(0, bar_y, bar_width, bar_h, Config.GROUND_COLOR)
-            self.disp.update()
+            self.show()
 
         self.disp.fill_rect(0, 0, self.width, self.forth, Config.BLACK)
         self.disp.fill_rect(0, bar_y, self.width, bar_h, Config.BLACK)
-        self.disp.update()
+        self.show()
 
     """
     Checks whether a full minute (PASSIVITY_TIMER_SECONDS) has passed without
@@ -575,7 +624,7 @@ class FossBox:
             if deny_elapsed >= deny_ms:
                 self.disp.fill_rect(0, 0, self.width, self.forth, Config.BLACK)
                 self.disp.fill_rect(0, bar_y, self.width, bar_h, Config.BLACK)
-                self.disp.update()
+                self.show()
                 return self.resolve_self_deny(left_valid, right_valid, left_presses, right_presses, old_left_score, old_right_score)
 
             bar_width = self.width * (deny_ms - deny_elapsed) // deny_ms
@@ -587,12 +636,12 @@ class FossBox:
                 hold_bar_width = self.width * min(hold_elapsed, hold_ms) // hold_ms
                 self.disp.fill_rect(0, 0, hold_bar_width, hold_bar_h, Config.SELF_DENY_HOLD_PAUSE_COLOR)
 
-            self.disp.update()
+            self.show()
 
             if hold_elapsed >= hold_ms:
                 self.disp.fill_rect(0, 0, self.width, self.forth, Config.BLACK)
                 self.disp.fill_rect(0, bar_y, self.width, bar_h, Config.BLACK)
-                self.disp.update()
+                self.show()
 
                 left_deny, right_deny = self.resolve_self_deny(left_valid, right_valid, left_presses, right_presses, old_left_score, old_right_score)
 
@@ -685,6 +734,7 @@ class FossBox:
             self.bt_check()
             left_presses, right_presses, prev_left, prev_right = self.poll_weapon_presses(left_presses, right_presses, prev_left, prev_right)
             self.draw_pips(left_presses, right_presses, pip_y)
+            self.draw_bell_indicator(self.bell_left(), self.bell_right())
 
             if left_presses >= 2:
                 text_width = self.disp.measure_text(Config.SELF_REF_READY, 1, font='bitmap6')
@@ -707,7 +757,7 @@ class FossBox:
         # Clear the full touch area once both are ready.
         time.sleep(Config.SELF_DENY_DELAY / 1000)
         self.disp.fill_rect(0, 0, self.width, self.forth, Config.BLACK)
-        self.disp.update()
+        self.show()
 
     """
     Falling confetti animation shown in place of the end-of-bout message to
@@ -722,7 +772,7 @@ class FossBox:
         colors = Config.CONFETTI_COLORS
 
         self.disp.fill_rect(0, field_y, self.width, field_h, Config.BLACK)
-        self.disp.update()
+        self.show()
 
         xs = [random.randint(0, self.width - 1) for _ in range(count)]
         ys = [random.randint(-field_h, 0) for _ in range(count)]
@@ -746,11 +796,11 @@ class FossBox:
                 if -particle_h < ys[i] < field_h:
                     self.disp.fill_rect(xs[i], field_y + max(ys[i], 0), 1, particle_h, particle_colors[i])
 
-            self.disp.update()
+            self.show()
             time.sleep(0.08)
 
         self.disp.fill_rect(0, field_y, self.width, field_h, Config.BLACK)
-        self.disp.update()
+        self.show()
 
     """
     Displays the end of bout message and resets the bout.
@@ -764,11 +814,11 @@ class FossBox:
             self.disp.fill_rect(0, 0, self.width, self.forth, Config.BLACK)
             self.disp.draw_text(msg, (self.width - msg_width) // 2, (self.forth - 6) // 2, Config.GROUND_COLOR,
                                 font='bitmap6')
-            self.disp.update()
+            self.show()
             time.sleep(Config.END_OF_BOUT_DELAY_SECONDS)
 
         self.disp.fill_rect(0, 0, self.width, self.height, Config.BLACK)
-        self.disp.update()
+        self.show()
         self.left_score = 0
         self.right_score = 0
         self.clock_seconds = Config.CLOCK_SECONDS
@@ -787,16 +837,16 @@ class FossBox:
         for i in range(random.randint(Config.PRIORITY_LOWER_BOUND, Config.PRIORITY_UPPER_BOUND)):
             choice = sides[i % 2]
             self.light(choice)
-            self.disp.update()
+            self.show()
             time.sleep(0.3)
             self.clear_lights()
-            self.disp.update()
+            self.show()
 
         self.light(choice)
-        self.disp.update()
+        self.show()
         time.sleep(1)
         self.clear_lights()
-        self.disp.update()
+        self.show()
 
     """
     Self-reffing main loop.
@@ -878,7 +928,7 @@ class FossBox:
                             break
 
                     self.disp.fill_rect(0, 0, self.width, self.forth, Config.BLACK)
-                    self.disp.update()
+                    self.show()
 
                     self.clock_running = False
                     self.clock_seconds = Config.CLOCK_SECONDS
@@ -909,4 +959,4 @@ class FossBox:
             self.run_reffed()
         else:
             self.disp.draw_text(random.choice(Config.EASTER_EGG_QUOTES), 0, 0, Config.LEFT_COLOR, font="bitmap6")
-            self.disp.update()
+            self.show()
