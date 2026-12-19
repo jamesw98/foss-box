@@ -18,23 +18,31 @@ Timing related methods.
 def format_clock(s):
    return "{:d}:{:02d}".format(s // 60, s % 60)
 
-def ticks_ms():
+# Pick the tick implementation once at import instead of try/except on every
+# call (raising AttributeError every call is slow on CircuitPython, and these
+# are called constantly while sampling the weapons).
+if hasattr(time, "ticks_ms"):
+    # MicroPython (handles wraparound)
+    ticks_ms = time.ticks_ms
+    ticks_diff = time.ticks_diff
+    ticks_add = time.ticks_add
+else:
     try:
-        return time.ticks_ms()           # MicroPython
-    except AttributeError:
-        return int(time.monotonic() * 1000)  # CircuitPython
+        # CircuitPython: integer ms ticks. time.monotonic() is a float and loses
+        # ms precision after the board has been up for a while.
+        import adafruit_ticks
+        ticks_ms = adafruit_ticks.ticks_ms
+        ticks_diff = adafruit_ticks.ticks_diff
+        ticks_add = adafruit_ticks.ticks_add
+    except ImportError:
+        def ticks_ms():
+            return int(time.monotonic() * 1000)
 
-def ticks_diff(new, old):
-    try:
-        return time.ticks_diff(new, old)  # MicroPython (handles wraparound)
-    except AttributeError:
-        return new - old
+        def ticks_diff(new, old):
+            return new - old
 
-def ticks_add(t, delta):
-    try:
-        return time.ticks_add(t, delta)   # MicroPython
-    except AttributeError:
-        return t + delta
+        def ticks_add(t, delta):
+            return t + delta
 
 """
 JSON realted methods.

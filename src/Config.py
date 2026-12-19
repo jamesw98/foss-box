@@ -15,7 +15,7 @@ Bluetooth Config
 # but, it will appear on the box in the bottom right corner until a BT connection is made, so don't make it too long.
 # This is only used the first time the box boots; after that the ID saved in runtime_config.json on the box is used.
 # Set RT_CONF_OVERWRITE to True to replace the saved ID with this one.
-BLUETOOTH_ID = "315"
+BLUETOOTH_ID = "237"
 # Should BT be enabled? I would not recommend disabling this.
 BLUETOOTH_ENABLED = True
 # Should we log debug messages?
@@ -86,6 +86,16 @@ General config
 ILLUM_TIME = 2
 # Double lockout time, default is 1/25 of a second/40ms. Don't mess with this unless you're trying some wacky fencing.
 DOUBLE_LOCKOUT = 40
+# How long (ms) a tip must be continuously depressed to count as a touch. Filters contact bounce/noise.
+TOUCH_MIN_CONTACT_MS = 3
+# A press that starts within this many ms after the opponent's guard was grounded is treated as
+# a guard hit (covers the guard contact coming just before the tip closes).
+GROUND_PRE_WINDOW_MS = 10
+# Once a press is voided by a guard hit, the tip must be released for this long (ms) before it
+# can score again, so the tip staying down after sliding off the guard doesn't count.
+GROUND_REARM_MS = 10
+# If the pins haven't been sampled for this long (ms), a held tip has to prove its contact time again.
+TOUCH_STALE_MS = 50
 # Side padding for the score, in pixels.
 SIDE_PADDING = 5
 # Top padding for the score, in pixels.
@@ -138,4 +148,4 @@ EASTER_EGG_QUOTES = [
     "Harry, is\nthat bag\nsmiling?"
 ]
 
-VERSION = "v1.1.11"
+VERSION = "v1.1.12"
